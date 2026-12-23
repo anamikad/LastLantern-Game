@@ -1,0 +1,25 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #05060a;
+}
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+canvas {
+  width: min(100vw, 177.78vh);
+  height: min(100vh, 56.25vw);
+  image-rendering: pixelated;
+  touch-action: none;
+}
+#err {
+  position: fixed;
+  left: 0;
+  top: 0;
+  color: #ff8a8a;
+  font: 14px monospace;
+}

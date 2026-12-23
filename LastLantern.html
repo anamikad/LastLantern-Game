@@ -1,0 +1,1134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>The Last Lantern</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <canvas id="v" width="960" height="540"></canvas>
+    <div id="err"></div>
+    <script>
+      "use strict";
+      window.onerror = (m, s, l) => {
+        document.getElementById("err").textContent =
+          "Error on line " + l + ": " + m;
+      };
+      const V = document.getElementById("v"),
+        v = V.getContext("2d"),
+        buf = document.createElement("canvas");
+      buf.width = 480;
+      buf.height = 270;
+      const g = buf.getContext("2d"),
+        TAU = Math.PI * 2,
+        rnd = (a, b) => a + Math.random() * (b - a),
+        mod = (n, m) => ((n % m) + m) % m,
+        hyp = Math.hypot;
+      function R(c, x, y, w, h) {
+        g.fillStyle = c;
+        g.fillRect(Math.round(x), Math.round(y), w, h);
+      }
+      function C(x, y, r, c, line) {
+        g.beginPath();
+        g.arc(x, y, Math.max(0, r), 0, TAU);
+        if (line) {
+          g.strokeStyle = c;
+          g.lineWidth = line;
+          g.stroke();
+        } else {
+          g.fillStyle = c;
+          g.fill();
+        }
+      }
+      function L(x, y, a, b, c, w) {
+        g.strokeStyle = c;
+        g.lineWidth = w || 1;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(a, b);
+        g.stroke();
+      }
+      const PAL = {
+        k: "#05060a",
+        d: "#22263a",
+        s: "#4a5270",
+        p: "#e6dcc5",
+        a: "#e8a848",
+        y: "#ffcf70",
+        r: "#b8293d",
+        g: "#2f9e7f",
+      };
+      function art(rows) {
+        const c = document.createElement("canvas");
+        c.width = rows[0].length;
+        c.height = rows.length;
+        const q = c.getContext("2d");
+        rows.forEach((r, j) =>
+          [...r].forEach((ch, i) => {
+            if (PAL[ch]) {
+              q.fillStyle = PAL[ch];
+              q.fillRect(i, j, 1, 1);
+            }
+          }),
+        );
+        return c;
+      }
+      const ME = art([
+        "...kkkk...",
+        "..kssssk..",
+        ".ksppppsk.",
+        ".kspkpksk.",
+        "..kppppk..",
+        ".kggggggk.",
+        "kdsdggdsyy",
+        "kddsddsdyy",
+        "kddddddddk",
+        ".kdk..kdk.",
+        ".kk....kk.",
+      ]);
+      const IMG = [
+        art([
+          "..kkkk..",
+          ".kddddk.",
+          "kdpddpdk",
+          "kddddddk",
+          ".kdssdk.",
+          "kdsddsdk",
+          "kddddddk",
+          "kdkddkdk",
+          ".k.kk.k.",
+        ]),
+        art([
+          "...kkkkkk...",
+          "..krrrrrrk..",
+          "..kyyssyyk..",
+          "..kssssssk..",
+          ".rrraaaarrr.",
+          "srrrraarrrsa",
+          "ssrrrrrrrraa",
+          ".kssk..kssk.",
+          ".kkkk..kkkk.",
+        ]),
+        art([
+          "........kk..",
+          "k......kaak.",
+          "akkkkkkaraak",
+          ".kaaaaaaaak.",
+          ".kaaaaaaak..",
+          ".kk.kk.kk...",
+        ]),
+        art([
+          "......kkkkkk......",
+          "....kddddddddk....",
+          "...kdyyyyyyyydk...",
+          "...kdykkyykkydk...",
+          "...kdyyyyyyyydk...",
+          "....kdyykkyydk....",
+          "...rrddyyyyddrr...",
+          "..rrddddaaddddrr..",
+          ".rddddrraarrddddr.",
+          "rdddddrraarrdddddr",
+          "kddkddddaaddddkddk",
+          "kak.kdddaadddk.kak",
+          "....kddddddddk....",
+          "...kddddddddddk...",
+          "..kdkddkddkddkdk..",
+          "..kk.kk.kk.kk.kk..",
+        ]),
+      ];
+      /* audio */
+      let ac,
+        master,
+        hum,
+        muted = false;
+      const lastS = {};
+      function initAudio() {
+        try {
+          if (!ac) {
+            const A = window.AudioContext || window.webkitAudioContext;
+            ac = new A();
+            master = ac.createGain();
+            master.gain.value = muted ? 0 : 0.4;
+            master.connect(ac.destination);
+            hum = ac.createGain();
+            hum.gain.value = 0;
+            hum.connect(master);
+            for (const f of [55, 55.7]) {
+              const o = ac.createOscillator();
+              o.type = "triangle";
+              o.frequency.value = f;
+              o.connect(hum);
+              o.start();
+            }
+          }
+          if (ac.state === "suspended") ac.resume();
+        } catch (e) {
+          ac = null;
+        }
+      }
+      function tone(f, d, type, vol, to, delay) {
+        if (!ac || muted) return;
+        const t = ac.currentTime + (delay || 0),
+          o = ac.createOscillator(),
+          a = ac.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f, t);
+        if (to) o.frequency.exponentialRampToValueAtTime(to, t + d);
+        a.gain.setValueAtTime(vol, t);
+        a.gain.exponentialRampToValueAtTime(0.001, t + d);
+        o.connect(a);
+        a.connect(master);
+        o.start(t);
+        o.stop(t + d);
+      }
+      const SND = {
+        quill: () => tone(900, 0.04, "square", 0.05, 300),
+        orb: () => tone(520, 0.2, "triangle", 0.08, 500),
+        glass: () =>
+          [1320, 1760, 2640, 3300].forEach((f, i) =>
+            tone(f, 0.4, "sine", 0.08, f / 2, i * 0.05),
+          ),
+        hurt: () => tone(130, 0.35, "sawtooth", 0.35, 35),
+        page: () => tone(880, 0.12, "sine", 0.12, 1500),
+        dash: () => tone(600, 0.2, "sawtooth", 0.08, 90),
+        boom: () => tone(100, 0.3, "square", 0.2, 30),
+        arc: () => tone(1500, 0.12, "sawtooth", 0.07, 200),
+        bell: () =>
+          [98, 196, 235, 294].forEach((f) => tone(f, 2.2, "sine", 0.18)),
+      };
+      function sfx(n) {
+        const t = Date.now();
+        if (t - (lastS[n] || 0) < 70) return;
+        lastS[n] = t;
+        SND[n]();
+      }
+      /* state */
+      const UP = [
+        ["Quill Darts", "Piercing ink", "darts"],
+        ["Astrolabe", "Brass rings slice", "and block bolts"],
+        ["Hourglass", "Emerald pulse", "slows foes"],
+        ["Candle Mine", "Wax mines while", "you move"],
+        ["Lantern Flare", "More light,", "faster attacks"],
+        ["Phantom Cloak", "Faster moves", "and dashes"],
+        ["Cipher Arc", "Chains between", "2 to 4 foes"],
+      ];
+      let G,
+        state = "MENU",
+        keys = {},
+        btns = [],
+        choices = [],
+        stick = null,
+        T = 0,
+        best = { score: 0, time: 0 };
+      try {
+        best = JSON.parse(localStorage.getItem("lantern")) || best;
+      } catch (e) {}
+      function reset() {
+        G = {
+          t: 0,
+          x: 0,
+          y: 0,
+          hp: 6,
+          inv: 0,
+          dash: 0,
+          cool: 0,
+          dx: 1,
+          dy: 0,
+          face: 1,
+          light: 105,
+          xp: 0,
+          need: 6,
+          lv: 1,
+          kills: 0,
+          spawn: 0.5,
+          boss: 120,
+          stop: 0,
+          shake: 0,
+          tick: 0,
+          moving: false,
+          up: [1, 0, 0, 0, 0, 0, 0],
+          cd: [0, 0, 1, 0, 0, 0, 1],
+          en: [],
+          shots: [],
+          bolts: [],
+          gems: [],
+          mines: [],
+          fx: [],
+          msg: "",
+          msgT: 0,
+        };
+      }
+      const clock = (t) =>
+          Math.floor(t / 60) +
+          ":" +
+          String(Math.floor(t % 60)).padStart(2, "0"),
+        score = () => G.kills * 10 + Math.floor(G.t) * 5;
+      function setState(s) {
+        state = s;
+        keys = {};
+        stick = null;
+        btns = [];
+        if (hum) hum.gain.value = s === "PLAYING" ? 0.15 : 0.04;
+      }
+      function start() {
+        initAudio();
+        reset();
+        setState("PLAYING");
+      }
+      function pause() {
+        if (state === "PLAYING") setState("PAUSED");
+        else if (state === "PAUSED") setState("PLAYING");
+      }
+      function mute() {
+        muted = !muted;
+        initAudio();
+        if (master) master.gain.value = muted ? 0 : 0.4;
+      }
+      function fx(o) {
+        if (G.fx.length < 350) G.fx.push(o);
+      }
+      function burst(x, y, c, n) {
+        for (let i = 0; i < n; i++)
+          fx({ x, y, c, vx: rnd(-70, 70), vy: rnd(-70, 70), l: rnd(0.2, 0.6) });
+      }
+      function hit(e, d, kx, ky) {
+        if (e.dead) return;
+        e.hp -= d;
+        e.flash = 0.08;
+        const k = e.type === 3 ? 0.1 : 1;
+        e.kx += (kx || 0) * k;
+        e.ky += (ky || 0) * k;
+        fx({
+          x: e.x,
+          y: e.y - 10,
+          vx: 0,
+          vy: -20,
+          l: 0.6,
+          c: "#e6dcc5",
+          text: Math.round(d),
+        });
+        if (e.type === 3) G.stop = 0.03;
+        if (e.hp <= 0) {
+          e.dead = true;
+          G.kills++;
+          G.light += 0.5;
+          burst(e.x, e.y, "#05060a", 12);
+          burst(e.x, e.y, "#e8a848", 5);
+          G.gems.push({ x: e.x, y: e.y, v: [1, 4, 3, 20][e.type] });
+          if (e.type === 1 || e.type === 3) {
+            G.stop = 0.035;
+            G.shake = 4;
+          }
+          if (e.type === 3)
+            G.gems.push({ x: e.x + 14, y: e.y, v: 0, file: true });
+        }
+      }
+      function hurt() {
+        if (G.inv > 0 || state !== "PLAYING") return;
+        G.hp--;
+        G.inv = 1;
+        G.light -= 22;
+        G.shake = 7;
+        G.stop = 0.035;
+        sfx("hurt");
+        burst(G.x, G.y, "#b8293d", 18);
+        if (G.hp <= 0) {
+          best = {
+            score: Math.max(best.score, score()),
+            time: Math.max(best.time, G.t),
+          };
+          try {
+            localStorage.setItem("lantern", JSON.stringify(best));
+          } catch (e) {}
+          setState("GAMEOVER");
+          sfx("bell");
+        }
+      }
+      function spawn(type, x, y) {
+        const a = rnd(0, TAU);
+        G.en.push({
+          type,
+          x: x === undefined ? G.x + Math.cos(a) * 285 : x,
+          y: y === undefined ? G.y + Math.sin(a) * 285 : y,
+          hp: [14, 55, 26, 650][type] * (1 + G.t / 150),
+          spd: [34, 19, 30, 17][type],
+          r: [5, 7, 6, 11][type],
+          cd: rnd(1.5, 3),
+          mode: 0,
+          m: 0,
+          a: 0,
+          kx: 0,
+          ky: 0,
+          flash: 0,
+          slow: 0,
+          orb: 0,
+          p: rnd(0, TAU),
+        });
+      }
+      function near(x, y, max, skip) {
+        let n = null;
+        for (const e of G.en) {
+          const d = hyp(e.x - x, e.y - y);
+          if (!e.dead && d < max && !(skip && skip.includes(e))) {
+            max = d;
+            n = e;
+          }
+        }
+        return n;
+      }
+      function bolt(e, a) {
+        G.bolts.push({
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * 55,
+          vy: Math.sin(a) * 55,
+          l: 6,
+        });
+      }
+      function gain(i) {
+        G.up[i]++;
+        if (i === 4) G.light += 20;
+      }
+      const pool = () =>
+        [0, 1, 2, 3, 4, 5, 6]
+          .filter((i) => G.up[i] < 5)
+          .sort(() => Math.random() - 0.5);
+      function pick(n) {
+        if (state !== "LEVELUP" || choices[n] === undefined) return;
+        gain(choices[n]);
+        G.inv = 0.6;
+        sfx("page");
+        setState("PLAYING");
+      }
+      function dash() {
+        if (state !== "PLAYING" || G.cool > 0) return;
+        G.dash = 0.16;
+        G.inv = Math.max(G.inv, 0.3);
+        G.cool = 1.6 * Math.pow(0.85, G.up[5]);
+        G.shake = 3;
+        sfx("dash");
+      }
+      const orb = (i) => {
+        const a = G.t * 3.2 + (i * TAU) / (G.up[1] + 1);
+        return { x: G.x + Math.cos(a) * 30, y: G.y + Math.sin(a) * 30 };
+      };
+      function update(dt) {
+        const U = G.up,
+          cd = G.cd;
+        G.t += dt;
+        G.inv -= dt;
+        G.cool -= dt;
+        G.msgT -= dt;
+        let mx =
+            (keys.KeyD || keys.ArrowRight ? 1 : 0) -
+            (keys.KeyA || keys.ArrowLeft ? 1 : 0),
+          my =
+            (keys.KeyS || keys.ArrowDown ? 1 : 0) -
+            (keys.KeyW || keys.ArrowUp ? 1 : 0);
+        if (stick && hyp(stick.dx, stick.dy) > 8) {
+          mx = stick.dx;
+          my = stick.dy;
+        }
+        const m = hyp(mx, my);
+        G.moving = m > 0;
+        if (m) {
+          mx /= m;
+          my /= m;
+          if (G.dash <= 0) {
+            G.dx = mx;
+            G.dy = my;
+          }
+          if (Math.abs(mx) > 0.2) G.face = Math.sign(mx);
+        }
+        if (G.dash > 0) {
+          G.dash -= dt;
+          G.x += G.dx * 290 * dt;
+          G.y += G.dy * 290 * dt;
+          fx({ x: G.x, y: G.y, vx: 0, vy: 0, l: 0.3, ghost: true });
+        } else {
+          const s = 68 * (1 + 0.1 * U[5]);
+          G.x += mx * s * dt;
+          G.y += my * s * dt;
+        }
+        G.light = Math.max(55, Math.min(160 + U[4] * 18, G.light));
+        G.tick -= dt;
+        if (G.tick <= 0) {
+          G.tick = G.hp < 3 ? 0.5 : 1;
+          tone(G.hp < 3 ? 80 : 1800, 0.05, "sine", G.hp < 3 ? 0.3 : 0.04);
+        }
+        G.spawn -= dt;
+        if (G.spawn <= 0 && G.en.length < 150) {
+          G.spawn = Math.max(0.35, 1.4 - G.t * 0.006);
+          const r = Math.random();
+          if (G.t > 45 && r < 0.18) spawn(2);
+          else if (G.t > 25 && r < 0.34) spawn(1);
+          else {
+            const a = rnd(0, TAU);
+            for (let i = 0; i < 3; i++)
+              spawn(
+                0,
+                G.x + Math.cos(a) * 285 + rnd(-20, 20),
+                G.y + Math.sin(a) * 285 + rnd(-20, 20),
+              );
+          }
+        }
+        if (G.t >= G.boss) {
+          G.boss += 120;
+          spawn(3);
+          G.msg = "The Grand Inquisitor has arrived";
+          G.msgT = 3;
+          sfx("bell");
+        }
+        for (const e of G.en) {
+          if (e.dead) continue;
+          const dx = G.x - e.x,
+            dy = G.y - e.y,
+            d = hyp(dx, dy) || 1,
+            sl = e.slow > 0 ? 0.2 : 1,
+            t = dt * sl;
+          e.slow -= dt;
+          e.flash -= dt;
+          e.orb -= dt;
+          e.cd -= t;
+          e.p += t * 8;
+          let vx = (dx / d) * e.spd,
+            vy = (dy / d) * e.spd;
+          if (e.type === 1 || e.type === 2) {
+            if (e.mode === 0) {
+              if (e.type === 2) {
+                const z = Math.sin(e.p * 0.7) * 30;
+                vx -= (dy / d) * z;
+                vy += (dx / d) * z;
+              }
+              if (e.cd <= 0 && d < 120) {
+                e.mode = 1;
+                e.m = 0.7;
+                e.a = Math.atan2(dy, dx);
+              }
+            } else if (e.mode === 1) {
+              vx = vy = 0;
+              e.m -= t;
+              if (e.m <= 0) {
+                if (e.type === 1 && d > 55) {
+                  bolt(e, e.a);
+                  e.mode = 0;
+                  e.cd = 3;
+                } else {
+                  e.mode = 2;
+                  e.m = 0.35;
+                }
+              }
+            } else {
+              e.m -= t;
+              const s = e.type === 2 ? 270 : 160;
+              vx = Math.cos(e.a) * s;
+              vy = Math.sin(e.a) * s;
+              if (e.m <= 0) {
+                e.mode = 0;
+                e.cd = rnd(1.8, 3);
+              }
+            }
+          }
+          if (e.type === 3 && e.cd <= 0) {
+            e.cd = 3;
+            const o = rnd(0, TAU);
+            for (let i = 0; i < 16; i++) bolt(e, o + (i * TAU) / 16);
+            sfx("boom");
+          }
+          e.x += (vx * sl + e.kx) * dt;
+          e.y += (vy * sl + e.ky) * dt;
+          e.kx *= Math.exp(-9 * dt);
+          e.ky *= Math.exp(-9 * dt);
+          if (d > 430) {
+            e.x = G.x + (dx / d) * 280;
+            e.y = G.y + (dy / d) * 280;
+          }
+          if (d < e.r + 5) {
+            hurt();
+            if (state !== "PLAYING") return;
+          }
+        }
+        for (let i = 0; i < cd.length; i++) cd[i] -= dt;
+        const rate = 1 - 0.08 * U[4];
+        if (U[0] && cd[0] <= 0) {
+          const e = near(G.x, G.y, Math.min(220, G.light + 40));
+          if (e) {
+            cd[0] = (0.75 - 0.07 * U[0]) * rate;
+            const a = Math.atan2(e.y - G.y, e.x - G.x),
+              n = 1 + Math.floor((U[0] - 1) / 2);
+            for (let i = 0; i < n; i++) {
+              const q = a + (i - (n - 1) / 2) * 0.17;
+              G.shots.push({
+                x: G.x,
+                y: G.y,
+                vx: Math.cos(q) * 230,
+                vy: Math.sin(q) * 230,
+                l: 1,
+                p: U[0],
+                done: [],
+              });
+            }
+            sfx("quill");
+          }
+        }
+        for (const s of G.shots) {
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.l -= dt;
+          for (const e of G.en)
+            if (
+              s.p > 0 &&
+              !e.dead &&
+              !s.done.includes(e) &&
+              hyp(s.x - e.x, s.y - e.y) < e.r + 3
+            ) {
+              s.done.push(e);
+              s.p--;
+              hit(e, 8 + 3 * U[0], s.vx * 0.5, s.vy * 0.5);
+            }
+        }
+        if (U[1]) {
+          if (cd[1] <= 0) {
+            cd[1] = 2.2;
+            sfx("orb");
+          }
+          for (let i = 0; i <= U[1]; i++) {
+            const o = orb(i);
+            for (const e of G.en)
+              if (e.orb <= 0 && hyp(o.x - e.x, o.y - e.y) < e.r + 6) {
+                e.orb = 0.4 * rate;
+                hit(e, 6 + 3 * U[1], (e.x - G.x) * 3, (e.y - G.y) * 3);
+              }
+            for (const b of G.bolts) if (hyp(o.x - b.x, o.y - b.y) < 8) b.l = 0;
+          }
+        }
+        if (U[2] && cd[2] <= 0) {
+          cd[2] = (7.5 - 0.7 * U[2]) * rate;
+          const r = 60 + 10 * U[2];
+          fx({ x: G.x, y: G.y, vx: 0, vy: 0, l: 0.5, ring: r, c: "#2f9e7f" });
+          for (const e of G.en)
+            if (hyp(e.x - G.x, e.y - G.y) < r) {
+              e.slow = 1.6 + 0.3 * U[2];
+              hit(e, 5 * U[2]);
+            }
+          for (const b of G.bolts) if (hyp(b.x - G.x, b.y - G.y) < r) b.l = 0;
+          sfx("glass");
+        }
+        if (U[3] && m && cd[3] <= 0) {
+          cd[3] = (2.4 - 0.27 * U[3]) * rate;
+          G.mines.push({ x: G.x, y: G.y, l: 7, arm: 0.4 });
+        }
+        for (const n of G.mines) {
+          n.l -= dt;
+          n.arm -= dt;
+          if (n.arm <= 0 && (n.l <= 0 || near(n.x, n.y, 15))) {
+            n.dead = true;
+            const r = 28 + 4 * U[3];
+            for (const e of G.en)
+              if (hyp(e.x - n.x, e.y - n.y) < r + e.r)
+                hit(e, 18 + 9 * U[3], (e.x - n.x) * 6, (e.y - n.y) * 6);
+            fx({ x: n.x, y: n.y, vx: 0, vy: 0, l: 0.3, ring: r, c: "#ffcf70" });
+            burst(n.x, n.y, "#e8a848", 18);
+            G.shake = 3;
+            sfx("boom");
+          }
+        }
+        if (U[6] && cd[6] <= 0) {
+          let from = G;
+          const seen = [];
+          for (let i = 0; i < Math.min(4, 2 + Math.floor(U[6] / 2)); i++) {
+            const e = near(from.x, from.y, i ? 70 : 120, seen);
+            if (!e) break;
+            seen.push(e);
+            fx({
+              x: from.x,
+              y: from.y,
+              vx: 0,
+              vy: 0,
+              l: 0.18,
+              to: { x: e.x, y: e.y },
+            });
+            hit(e, 10 + 5 * U[6]);
+            from = e;
+          }
+          if (seen.length) {
+            cd[6] = (2.2 - 0.22 * U[6]) * rate;
+            sfx("arc");
+          }
+        }
+        for (const b of G.bolts) {
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          b.l -= dt;
+          if (b.l > 0 && hyp(b.x - G.x, b.y - G.y) < 6) {
+            b.l = 0;
+            hurt();
+            if (state !== "PLAYING") return;
+          }
+        }
+        for (const p of G.gems) {
+          const dx = G.x - p.x,
+            dy = G.y - p.y,
+            d = hyp(dx, dy) || 1;
+          if (d < 40 + U[4] * 7) p.pull = true;
+          if (p.pull) {
+            p.x += (dx / d) * 190 * dt;
+            p.y += (dy / d) * 190 * dt;
+          }
+          if (d < 8) {
+            p.dead = true;
+            sfx("page");
+            if (p.file) {
+              const i = pool()[0];
+              if (i !== undefined) gain(i);
+              G.hp = Math.min(6, G.hp + 2);
+              G.msg =
+                "Classified Dossier: " +
+                (i === undefined ? "lantern mended" : UP[i][0] + " upgraded");
+              G.msgT = 3;
+            } else {
+              G.xp += p.v;
+              G.light += 1;
+            }
+          }
+        }
+        G.en = G.en.filter((e) => !e.dead);
+        G.shots = G.shots.filter((s) => s.l > 0 && s.p > 0);
+        G.bolts = G.bolts.filter((b) => b.l > 0);
+        G.gems = G.gems.filter((p) => !p.dead);
+        G.mines = G.mines.filter((n) => !n.dead);
+        if (G.xp >= G.need) {
+          G.xp -= G.need;
+          G.lv++;
+          G.need = Math.floor(6 + G.lv * 4.5);
+          choices = pool().slice(0, 3);
+          if (choices.length) setState("LEVELUP");
+        }
+      }
+      /* drawing */
+      function sprite(img, x, y, f, sq) {
+        g.save();
+        g.translate(Math.round(x), Math.round(y + img.height / 2));
+        g.scale(f * (1 - sq), 1 + sq);
+        g.drawImage(img, -img.width / 2, -img.height);
+        g.restore();
+      }
+      const hash = (i, j) => mod(Math.sin(i * 127.1 + j * 311.7) * 43758.5, 1);
+      function world() {
+        const menu = state === "MENU",
+          px = menu ? T * 8 : G.x,
+          py = menu ? 0 : G.y,
+          sh = state === "PLAYING" ? G.shake : 0,
+          cx = Math.round(px - 240 + rnd(-sh, sh)),
+          cy = Math.round(py - 135 + rnd(-sh, sh));
+        R("#0b0d13", 0, 0, 480, 270);
+        for (let j = Math.floor(cy / 12); j <= (cy + 270) / 12; j++) {
+          const off = mod(j, 2) * 9;
+          for (
+            let i = Math.floor((cx - off) / 18) - 1;
+            i <= (cx + 480) / 18;
+            i++
+          ) {
+            const x = i * 18 + off - cx,
+              y = j * 12 - cy,
+              h = hash(i, j);
+            R(h < 0.5 ? "#171b24" : "#1c212c", x + 1, y + 1, 16, 10);
+            R("#272e3c", x + 2, y + 1, 14, 1);
+            if (h > 0.9) R("#285244", x + 3, y + 9, 8, 2);
+            if (h < 0.05) L(x + 4, y + 2, x + 11, y + 9, "#07080c");
+            if (h > 0.497 && h < 0.503) {
+              R("#05060a", x + 2, y + 2, 14, 8);
+              for (let k = 4; k < 15; k += 4) R("#3a4152", x + k, y + 2, 2, 8);
+            }
+          }
+        }
+        for (let i = Math.floor(cx / 130) - 1; i <= (cx + 480) / 130; i++)
+          for (let j = Math.floor(cy / 115) - 1; j <= (cy + 270) / 115; j++) {
+            const h = hash(i + 9, j + 4),
+              x = i * 130 + ((h * 500) % 70) - cx,
+              y = j * 115 + ((h * 900) % 50) - cy;
+            if (h < 0.18) {
+              R("#2b3140", x, y, 12, 34);
+              R("#566078", x - 3, y - 4, 18, 5);
+              R("#3a4152", x - 3, y + 34, 18, 6);
+            } else if (h < 0.32) {
+              for (let k = 0; k < 44; k += 7) {
+                R("#424a5e", x + k, y, 2, 18);
+                R("#8c6a35", x + k, y - 2, 2, 2);
+              }
+              R("#2a2f3b", x, y + 5, 44, 2);
+            } else if (h < 0.42) {
+              R("#2b3140", x, y + 14, 9, 34);
+              R("#2b3140", x + 36, y + 14, 9, 34);
+              g.strokeStyle = "#3a4152";
+              g.lineWidth = 7;
+              g.beginPath();
+              g.moveTo(x + 4, y + 16);
+              g.quadraticCurveTo(x + 6, y - 6, x + 22, y - 10);
+              g.quadraticCurveTo(x + 39, y - 6, x + 40, y + 16);
+              g.stroke();
+            } else if (h < 0.52) {
+              R("#5a4232", x, y, 32, 4);
+              R("#3b2b24", x, y + 6, 32, 4);
+              R("#20242e", x + 3, y + 4, 3, 10);
+              R("#20242e", x + 26, y + 4, 3, 10);
+            }
+          }
+        for (let i = 0; i < 40; i++)
+          R(
+            i % 2 ? "#8a4a2a" : "#6b5530",
+            mod(i * 97 + T * 7 + Math.sin(T + i) * 10 - cx, 500) - 10,
+            mod(i * 53 + T * 4 - cy, 290) - 10,
+            3,
+            2,
+          );
+        if (!menu) {
+          for (const n of G.mines) {
+            R("#e6dcc5", n.x - cx - 2, n.y - cy - 2, 4, 5);
+            R("#ffcf70", n.x - cx - 1, n.y - cy - 5, 2, 3);
+          }
+          for (const p of G.fx)
+            if (p.ghost) {
+              g.globalAlpha = p.l * 2;
+              sprite(ME, p.x - cx, p.y - cy, G.face, 0);
+              g.globalAlpha = 1;
+            }
+          for (const e of G.en) {
+            const img = IMG[e.type],
+              x = e.x - cx,
+              y = e.y - cy;
+            R("#0008", x - e.r, y + img.height / 2 - 1, e.r * 2, 3);
+            if (e.flash > 0) g.filter = "brightness(3)";
+            sprite(img, x, y, e.x > G.x ? -1 : 1, Math.sin(e.p) * 0.08);
+            g.filter = "none";
+          }
+        }
+        const hx = px - cx,
+          hy = py - cy;
+        if (menu || G.inv <= 0 || Math.floor(T * 14) % 2)
+          sprite(
+            ME,
+            hx,
+            hy,
+            menu ? 1 : G.face,
+            G.dash > 0
+              ? -0.25
+              : Math.sin(T * (!menu && G.moving ? 12 : 2)) * 0.07,
+          );
+        for (let i = 0; i < 6; i++) {
+          const x = mod(i * 173 + T * (5 + i) - cx * 0.2, 700) - 110,
+            y = i * 47 + Math.sin(T * 0.3 + i) * 12;
+          const q = g.createRadialGradient(x, y, 0, x, y, 70);
+          q.addColorStop(0, "rgba(130,145,175,.09)");
+          q.addColorStop(1, "rgba(130,145,175,0)");
+          g.fillStyle = q;
+          g.fillRect(x - 70, y - 70, 140, 140);
+        }
+        const lr =
+          (menu ? 110 : G.light) + Math.sin(T * 11) * 2 + Math.sin(T * 27);
+        let q = g.createRadialGradient(hx, hy, lr * 0.2, hx, hy, lr * 1.3);
+        q.addColorStop(0, "rgba(232,168,72,.13)");
+        q.addColorStop(0.55, "rgba(5,6,10,.3)");
+        q.addColorStop(1, "rgba(4,5,11,.93)");
+        g.fillStyle = q;
+        g.fillRect(0, 0, 480, 270);
+        C(hx + 4, hy + 2, 2, "#ffcf70");
+        if (!menu) {
+          for (const e of G.en) {
+            const x = e.x - cx,
+              y = e.y - cy;
+            if (e.type === 0) {
+              R("#e6dcc5", x - 2, y - 2, 1, 1);
+              R("#e6dcc5", x + 1, y - 2, 1, 1);
+            }
+            if (e.type === 1) {
+              const a = e.mode ? e.a : Math.atan2(G.y - e.y, G.x - e.x);
+              g.fillStyle = e.mode
+                ? "rgba(184,41,61,.4)"
+                : "rgba(184,41,61,.15)";
+              g.beginPath();
+              g.moveTo(x, y);
+              g.arc(x, y, e.mode ? 75 : 38, a - 0.35, a + 0.35);
+              g.fill();
+            }
+            if (e.type === 2) {
+              R("#ff4a5e", x - 1, y - 1, 2, 2);
+              if (e.mode === 1)
+                L(
+                  x,
+                  y,
+                  x + Math.cos(e.a) * 115,
+                  y + Math.sin(e.a) * 115,
+                  "#ff3b55",
+                );
+            }
+            if (e.type === 3) {
+              C(x, y, 18, "#b8293d", 1);
+              R("#ffcf70", x - 4, y - 5, 8, 2);
+            }
+          }
+          for (const p of G.gems) {
+            const x = p.x - cx,
+              y = p.y - cy + Math.sin(T * 5 + p.x);
+            C(x, y, p.file ? 10 : 5, "rgba(232,168,72,.25)");
+            if (p.file) {
+              R("#e6dcc5", x - 6, y - 4, 12, 9);
+              R("#b8293d", x - 2, y - 1, 4, 4);
+            } else {
+              R("#ffcf70", x - 2, y - 3, 5, 6);
+              R("#8c6a35", x - 1, y, 3, 1);
+            }
+          }
+          for (const s of G.shots) {
+            L(
+              s.x - cx,
+              s.y - cy,
+              s.x - cx - s.vx * 0.035,
+              s.y - cy - s.vy * 0.035,
+              "#2f9e7f",
+              2,
+            );
+            R("#e6dcc5", s.x - cx - 1, s.y - cy - 1, 2, 2);
+          }
+          for (const b of G.bolts) {
+            C(b.x - cx, b.y - cy, 4, "#b8293d");
+            R("#ffb0a0", b.x - cx - 1, b.y - cy - 1, 2, 2);
+          }
+          if (G.up[1])
+            for (let i = 0; i <= G.up[1]; i++) {
+              const o = orb(i);
+              C(o.x - cx, o.y - cy, 5, "#e8a848", 1);
+              R("#ffcf70", o.x - cx - 1, o.y - cy - 1, 2, 2);
+            }
+          for (const p of G.fx) {
+            if (p.ring) C(p.x - cx, p.y - cy, p.ring * (1 - p.l), p.c, 2);
+            else if (p.to)
+              L(p.x - cx, p.y - cy, p.to.x - cx, p.to.y - cy, "#ffcf70", 2);
+            else if (!p.ghost && !p.text) R(p.c, p.x - cx, p.y - cy, 2, 2);
+          }
+          if (G.cool > 0)
+            R(
+              "#2f9e7f",
+              hx - 7,
+              hy + 10,
+              14 * Math.max(0, 1 - G.cool / (1.6 * Math.pow(0.85, G.up[5]))),
+              2,
+            );
+        }
+        for (let i = 0; i < 90; i++) {
+          R(
+            "rgba(150,175,215,.25)",
+            mod(i * 71 - T * 45 - cx, 500) - 10,
+            mod(i * 37 + T * 230 - cy, 290) - 10,
+            1,
+            4,
+          );
+          if (i < 30)
+            R(
+              "#e6dcc566",
+              mod(i * 131 + Math.sin(T + i) * 15 - cx, 500) - 10,
+              mod(i * 89 - T * 7 - cy, 290) - 10,
+              1,
+              1,
+            );
+        }
+        v.imageSmoothingEnabled = false;
+        v.drawImage(buf, 0, 0, 960, 540);
+        if (!menu)
+          for (const p of G.fx)
+            if (p.text) text(p.text, (p.x - cx) * 2, (p.y - cy) * 2, 16, p.c);
+      }
+      function text(s, x, y, size, c, align) {
+        v.font = size + "px Georgia, serif";
+        v.textAlign = align || "center";
+        v.textBaseline = "middle";
+        v.fillStyle = "#05060a";
+        v.fillText(s, x + 2, y + 2);
+        v.fillStyle = c || "#e6dcc5";
+        v.fillText(s, x, y);
+      }
+      function box(x, y, w, h) {
+        v.fillStyle = "rgba(23,27,36,.94)";
+        v.fillRect(x, y, w, h);
+        v.strokeStyle = "#e8a848";
+        v.lineWidth = 2;
+        v.strokeRect(x, y, w, h);
+      }
+      function button(label, x, y, w, h, fn) {
+        box(x, y, w, h);
+        text(label, x + w / 2, y + h / 2, 22, "#ffcf70");
+        btns.push({ x, y, w, h, fn });
+      }
+      function ui() {
+        btns = [];
+        if (state === "MENU") {
+          text("THE LAST LANTERN", 480, 130, 66, "#ffcf70");
+          text("CIPHER OF THE MIDNIGHT COURT", 480, 190, 22, "#2f9e7f");
+          text(
+            "High score " + best.score + "   Longest night " + clock(best.time),
+            480,
+            360,
+            18,
+          );
+          button("BEGIN", 380, 390, 200, 56, start);
+          text(
+            "Move: WASD, arrows or drag.  Dash: Space, Shift or DASH button.",
+            480,
+            490,
+            18,
+          );
+          return;
+        }
+        v.fillStyle = "#0b0d13";
+        v.fillRect(12, 8, 936, 10);
+        v.fillStyle = "#e8a848";
+        v.fillRect(12, 8, 936 * Math.min(1, G.xp / G.need), 10);
+        for (let i = 0; i < 6; i++) {
+          v.fillStyle = i < G.hp ? "#b8293d" : "#333948";
+          v.fillRect(16 + i * 20, 28, 14, 20);
+        }
+        text(
+          clock(G.t) +
+            "   Wave " +
+            (1 + Math.floor(G.t / 30)) +
+            "   Level " +
+            G.lv,
+          480,
+          38,
+          20,
+        );
+        text("Score " + score(), 944, 38, 20, "#e6dcc5", "right");
+        text(
+          G.cool > 0 ? "Dash recharging" : "Dash ready",
+          16,
+          514,
+          18,
+          "#2f9e7f",
+          "left",
+        );
+        if (G.msgT > 0) text(G.msg, 480, 440, 24, "#ffcf70");
+        if (state === "PLAYING") {
+          button("DASH", 840, 470, 104, 56, dash);
+          button("II", 780, 470, 48, 56, pause);
+        }
+        button(muted ? "×" : "♪", 720, 470, 48, 56, mute);
+        if (state === "LEVELUP" || state === "PAUSED" || state === "GAMEOVER") {
+          v.fillStyle = "rgba(5,6,10,.75)";
+          v.fillRect(0, 0, 960, 540);
+          btns = [];
+        }
+        if (state === "LEVELUP") {
+          text("Choose a gadget", 480, 100, 38, "#ffcf70");
+          choices.forEach((c, i) => {
+            const x = 90 + i * 270;
+            box(x, 160, 240, 220);
+            text(String(i + 1), x + 120, 188, 18, "#2f9e7f");
+            text(UP[c][0], x + 120, 230, 26, "#ffcf70");
+            text(UP[c][1], x + 120, 280, 19);
+            text(UP[c][2], x + 120, 306, 19);
+            text("Level " + (G.up[c] + 1), x + 120, 354, 18, "#2f9e7f");
+            btns.push({ x, y: 160, w: 240, h: 220, fn: () => pick(i) });
+          });
+        }
+        if (state === "PAUSED") {
+          text("Paused", 480, 200, 40, "#ffcf70");
+          button("RESUME", 380, 270, 200, 56, pause);
+        }
+        if (state === "GAMEOVER") {
+          text("Your lantern is out", 480, 90, 44, "#b8293d");
+          box(280, 140, 400, 220);
+          [
+            ["Time survived", clock(G.t)],
+            ["Operatives neutralized", G.kills],
+            ["Level reached", G.lv],
+            ["Best score", best.score],
+            ["Longest night", clock(best.time)],
+          ].forEach((r, i) => {
+            text(r[0], 310, 175 + i * 37, 20, "#e6dcc5", "left");
+            text(String(r[1]), 650, 175 + i * 37, 20, "#ffcf70", "right");
+          });
+          button("RETRY", 380, 400, 200, 56, start);
+        }
+      }
+      /* input */
+      addEventListener("keydown", (e) => {
+        const c = e.code;
+        if (/^(Arrow|Space|Enter)/.test(c)) e.preventDefault();
+        if (e.repeat) return;
+        initAudio();
+        if (c === "KeyM") mute();
+        else if (state === "MENU" || state === "GAMEOVER") {
+          if (c === "Space" || c === "Enter") start();
+        } else if (state === "LEVELUP") {
+          const n = ["Digit1", "Digit2", "Digit3"].indexOf(c);
+          if (n >= 0) pick(n);
+        } else if (c === "KeyP" || c === "Escape") pause();
+        else {
+          keys[c] = true;
+          if (c === "Space" || c.startsWith("Shift")) dash();
+        }
+      });
+      addEventListener("keyup", (e) => {
+        keys[e.code] = false;
+      });
+      addEventListener("blur", () => {
+        keys = {};
+        if (state === "PLAYING") pause();
+      });
+      const at = (e) => {
+        const r = V.getBoundingClientRect();
+        return {
+          x: ((e.clientX - r.left) * 960) / r.width,
+          y: ((e.clientY - r.top) * 540) / r.height,
+        };
+      };
+      V.addEventListener("pointerdown", (e) => {
+        initAudio();
+        const p = at(e),
+          b = btns.find(
+            (b) =>
+              p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h,
+          );
+        if (b) b.fn();
+        else if (state === "PLAYING")
+          stick = { id: e.pointerId, x: p.x, y: p.y, dx: 0, dy: 0 };
+      });
+      addEventListener("pointermove", (e) => {
+        if (stick && stick.id === e.pointerId) {
+          const p = at(e);
+          stick.dx = p.x - stick.x;
+          stick.dy = p.y - stick.y;
+        }
+      });
+      for (const n of ["pointerup", "pointercancel"])
+        addEventListener(n, (e) => {
+          if (stick && stick.id === e.pointerId) stick = null;
+        });
+      let prev = 0;
+      function loop(now) {
+        const dt = Math.min(0.05, Math.max(0, (now - prev) / 1000));
+        prev = now;
+        if (state !== "PAUSED" && state !== "LEVELUP") {
+          T += dt;
+          if (G.stop > 0) G.stop -= dt;
+          else {
+            if (state === "PLAYING") update(dt);
+            G.shake *= Math.exp(-10 * dt);
+            for (const p of G.fx) {
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+              p.l -= dt;
+            }
+            G.fx = G.fx.filter((p) => p.l > 0);
+          }
+        }
+        world();
+        ui();
+        requestAnimationFrame(loop);
+      }
+      reset();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
